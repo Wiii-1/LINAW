@@ -98,7 +98,7 @@ export class SupplierManagementPortalRepository {
    *
    * Supplier identity is enforced through supplier_id.
    */
-  async getQuotations(input: { supplier_id: string }) {
+  async getQuotations(input: { supplier_id: string; user_id: string }) {
     return prisma.supplierQuotation.findMany({
       where: {
         supplier_id: input.supplier_id,
@@ -108,6 +108,11 @@ export class SupplierManagementPortalRepository {
       },
       include: {
         items: true,
+        quotation_reads: {
+          where: { user_id: input.user_id },
+          select: { read_at: true },
+          take: 1,
+        },
         rfq: {
           select: {
             id: true,
@@ -125,7 +130,11 @@ export class SupplierManagementPortalRepository {
   /**
    * Retrieve one quotation owned by this supplier.
    */
-  async getQuotation(input: { quotation_id: string; supplier_id: string }) {
+  async getQuotation(input: {
+    quotation_id: string;
+    supplier_id: string;
+    user_id: string;
+  }) {
     return prisma.supplierQuotation.findFirst({
       where: {
         id: input.quotation_id,
@@ -133,6 +142,11 @@ export class SupplierManagementPortalRepository {
       },
       include: {
         items: true,
+        quotation_reads: {
+          where: { user_id: input.user_id },
+          select: { read_at: true },
+          take: 1,
+        },
         rfq: {
           select: {
             id: true,
@@ -144,6 +158,37 @@ export class SupplierManagementPortalRepository {
           },
         },
       },
+    });
+  }
+
+  async markQuotationRead(input: {
+    quotation_id: string;
+    supplier_id: string;
+    user_id: string;
+  }) {
+    const quotation = await prisma.supplierQuotation.findFirst({
+      where: {
+        id: input.quotation_id,
+        supplier_id: input.supplier_id,
+      },
+      select: { id: true },
+    });
+
+    if (!quotation) return null;
+
+    return prisma.supplierQuotationRead.upsert({
+      where: {
+        supplier_quotation_id_user_id: {
+          supplier_quotation_id: quotation.id,
+          user_id: input.user_id,
+        },
+      },
+      create: {
+        supplier_quotation_id: quotation.id,
+        user_id: input.user_id,
+      },
+      update: {},
+      select: { read_at: true },
     });
   }
 

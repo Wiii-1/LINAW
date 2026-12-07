@@ -87,6 +87,7 @@ model User {
   generated_report_exports                  ReportExport[]                  @relation("UserGeneratedReportExports")
   requested_report_requests                 ReportRequest[]                 @relation("UserRequestedReportRequests")
   supplier_invitations                      SupplierInvitation[]            @relation("UserSupplierInvitations")
+  supplier_quotation_reads                  SupplierQuotationRead[]
   tenant                                    Tenant                          @relation(fields: [tenant_id], references: [id])
   credentials                               UserCredential?                 @relation("UserCredentials")
   roles                                     UserRole[]                      @relation("UserRoles")
@@ -677,6 +678,7 @@ model SupplierQuotation {
   tenant          Tenant                  @relation(fields: [tenant_id], references: [id])
   company         Company                 @relation(fields: [company_id], references: [id])
   items           SupplierQuotationItem[]
+  quotation_reads SupplierQuotationRead[]
 
   @@unique([tenant_id, quotation_number])
   @@index([tenant_id])
@@ -684,6 +686,18 @@ model SupplierQuotation {
   @@index([rfq_id])
   @@index([supplier_id])
   @@index([status])
+}
+
+model SupplierQuotationRead {
+  id                    String            @id @default(uuid()) @db.Uuid
+  supplier_quotation_id String            @db.Uuid
+  user_id               String            @db.Uuid
+  read_at               DateTime          @default(now()) @db.Timestamptz(6)
+  supplier_quotation    SupplierQuotation @relation(fields: [supplier_quotation_id], references: [id])
+  user                  User              @relation(fields: [user_id], references: [id])
+
+  @@unique([supplier_quotation_id, user_id])
+  @@index([user_id])
 }
 
 model SupplierQuotationItem {

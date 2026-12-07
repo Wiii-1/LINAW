@@ -52,6 +52,7 @@ import {
   listAvailableRfqs,
   listInvitations,
   listQuotations,
+  markQuotationRead,
   listSuppliers,
   resendInvitation,
   submitQuotation,
@@ -62,6 +63,11 @@ import {
   type Supplier,
 } from "@/app/api/suppliers/client";
 import { type DataTableFeatures } from "@/types/data-table-features";
+import {
+  openQuotationAndMarkRead,
+  quotationReadPresentation,
+  sortQuotationsUnreadFirst,
+} from "@/lib/quotation-read-state";
 
 const dateFormat = (value?: string | null) =>
   value
@@ -593,7 +599,17 @@ export function Portal() {
       columnHelper.accessor("quotation_number", {
         header: "Quotation",
         cell: ({ row }) => (
-          <span className="font-medium">{display(row.original.quotation_number)}</span>
+          <span className="inline-flex items-center gap-2">
+            {quotationReadPresentation(Boolean(row.original.is_read)).unread && (
+              <span
+                aria-label="Unread quotation"
+                className="size-2 shrink-0 rounded-full bg-primary"
+              />
+            )}
+            <span className={quotationReadPresentation(Boolean(row.original.is_read)).identifierClassName}>
+              {display(row.original.quotation_number)}
+            </span>
+          </span>
         ),
       }),
       columnHelper.display({
@@ -635,7 +651,7 @@ export function Portal() {
     setLoading(true);
     setError("");
     try {
-      setQuotations(await listQuotations());
+      setQuotations(sortQuotationsUnreadFirst(await listQuotations()));
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to load quotations.",
@@ -662,7 +678,20 @@ export function Portal() {
   async function openQuotation(quotationId: string) {
     setError("");
     try {
-      setSelectedQuotation(await getQuotation(quotationId));
+      const openedQuotation = await openQuotationAndMarkRead(
+        () => getQuotation(quotationId),
+        () => markQuotationRead(quotationId),
+      );
+      setSelectedQuotation(openedQuotation);
+      setQuotations((current) =>
+        sortQuotationsUnreadFirst(
+          current.map((quotation) =>
+            quotation.id === quotationId
+              ? { ...quotation, ...openedQuotation }
+              : quotation,
+          ),
+        ),
+      );
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -806,6 +835,9 @@ export function Portal() {
                 <DataTable
                   columns={quotationColumns}
                   data={quotations}
+                  getRowClassName={(quotation) =>
+                    quotationReadPresentation(Boolean(quotation.is_read)).rowClassName
+                  }
                   enableExport
                   exportFileName="supplier-quotations"
                   onRowClick={(quotation) => void openQuotation(quotation.id)}

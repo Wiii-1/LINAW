@@ -4,10 +4,11 @@ export type AuditTrailRecord = {
   id: string;
   entityType: string;
   entityId: string;
+  entityReference: string | null;
   action: string;
   result: string | null;
   createdAt: string;
-  actorUserId: string | null;
+  actorName: string | null;
   hash: {
     algorithm: string;
     value: string;
@@ -40,13 +41,23 @@ export type AuditTrailDetail = {
     id: string;
     tenant_id: string;
     actor_user_id: string | null;
+    actor_name: string | null;
     entity_type: string;
     entity_id: string;
+    entity_reference: string | null;
     action: string;
     result: string | null;
     request_id: string | null;
     snapshot_json: unknown;
+    snapshot_presentation: unknown;
     created_at: string;
+    hash: { hash_algorithm: string; hash_value: string } | null;
+    blockchain_ref: {
+      network_ref: string | null;
+      blockchain_transaction_hash: string;
+      block_number: string | null;
+      anchored_at: string | null;
+    } | null;
   };
   blockchain: {
     auditId: string;
@@ -79,6 +90,8 @@ type RawAuditRecord = {
   result?: unknown;
   created_at?: unknown;
   actor_user_id?: unknown;
+  actor_name?: unknown;
+  entity_reference?: unknown;
   hash?: { hash_algorithm?: unknown; hash_value?: unknown } | null;
   blockchain_ref?: {
     blockchain_transaction_hash?: unknown;
@@ -115,10 +128,11 @@ function mapRecord(raw: RawAuditRecord): AuditTrailRecord {
     id: stringValue(raw.id, "Unknown audit event"),
     entityType: stringValue(raw.entity_type, "Unknown entity"),
     entityId: stringValue(raw.entity_id, "Unknown entity"),
+    entityReference: nullableString(raw.entity_reference),
     action: stringValue(raw.action, "Unknown action"),
     result: nullableString(raw.result),
     createdAt: stringValue(raw.created_at),
-    actorUserId: nullableString(raw.actor_user_id),
+    actorName: nullableString(raw.actor_name),
     hash: raw.hash
       ? {
           algorithm: stringValue(raw.hash.hash_algorithm, "Unknown algorithm"),

@@ -82,6 +82,8 @@ export type Quotation = {
   valid_until?: string | null;
   created_at?: string | null;
   submitted_at?: string | null;
+  is_read?: boolean;
+  read_at?: string | null;
   rfq?: Rfq | null;
   items?: QuotationItem[];
   [key: string]: unknown;
@@ -197,6 +199,14 @@ export function listQuotations(): Promise<Quotation[]> {
 
 export function getQuotation(quotationId: string): Promise<Quotation> {
   return request(`/supplier-portal/quotations/${quotationId}`);
+}
+
+export function markQuotationRead(
+  quotationId: string,
+): Promise<{ success: true; is_read: true; read_at: string }> {
+  return request(`/supplier-portal/quotations/${quotationId}/read`, {
+    method: "POST",
+  });
 }
 
 export type QuotationInput = {

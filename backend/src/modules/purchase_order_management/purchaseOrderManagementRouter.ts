@@ -58,6 +58,11 @@ export function createPurchaseOrderManagement() {
     Authorize(systemPermissions.purchaseOrderManagement.acceptQuotation),
     controller.selectSupplier,
   );
+  router.post(
+    "/rfqs/:rfqId/quotations/:quotationId/read",
+    Authorize(systemPermissions.purchaseOrderManagement.read),
+    controller.markQuotationRead,
+  );
 
   // GET
 

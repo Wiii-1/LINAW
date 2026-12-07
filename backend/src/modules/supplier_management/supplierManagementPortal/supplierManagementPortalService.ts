@@ -6,6 +6,10 @@ import { SupplierManagementPortalRepository } from "./supplierManagementPortalRe
 import { SUPPLIER_QUOTATION_SUBMITTED_EVENT } from "./supplierManagementPortalEventHandler";
 import Decimal from "decimal.js";
 import { currencyDecimalPlaces } from "../../../shared/currency.js";
+import {
+  sortQuotationsUnreadFirst,
+  withQuotationReadStatus,
+} from "../../../shared/quotationReadStatus.js";
 
 interface SupplierPortalContext {
   user_id: string;
@@ -110,7 +114,10 @@ export class SupplierManagementPortalService {
 
     return this.repository.getQuotations({
       supplier_id: supplier.id,
-    });
+      user_id: input.user_id,
+    }).then((quotations) =>
+      sortQuotationsUnreadFirst(quotations.map(withQuotationReadStatus)),
+    );
   }
 
   /**
@@ -122,6 +129,7 @@ export class SupplierManagementPortalService {
     const quotation = await this.repository.getQuotation({
       quotation_id: input.quotation_id,
       supplier_id: supplier.id,
+      user_id: input.user_id,
     });
 
     if (!quotation) {
@@ -130,7 +138,24 @@ export class SupplierManagementPortalService {
       );
     }
 
-    return quotation;
+    return withQuotationReadStatus(quotation);
+  }
+
+  async markQuotationRead(input: SupplierPortalQuotationContext) {
+    const supplier = await this.resolveSupplier(input);
+    const readRecord = await this.repository.markQuotationRead({
+      quotation_id: input.quotation_id,
+      supplier_id: supplier.id,
+      user_id: input.user_id,
+    });
+
+    if (!readRecord) {
+      throw new NotFoundError(
+        "Quotation does not exist or does not belong to this supplier.",
+      );
+    }
+
+    return { is_read: true, read_at: readRecord.read_at };
   }
 
   /**

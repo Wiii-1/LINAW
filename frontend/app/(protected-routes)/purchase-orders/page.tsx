@@ -6,6 +6,7 @@ import {
   ArchiveIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
+  DownloadIcon,
   Loader2Icon,
   RefreshCwIcon,
   SearchIcon,
@@ -38,6 +39,7 @@ import {
 import { RfqWorkspace } from "./rfq-workspace";
 import { type DataTableFeatures } from "@/types/data-table-features";
 import { useToast } from "@/components/toast-provider";
+import { downloadPurchaseOrderReceipt } from "@/lib/purchase-order-receipt";
 
 const statuses: Array<PurchaseOrderStatus | "ALL"> = [
   "ALL",
@@ -258,7 +260,13 @@ export default function PurchaseOrdersPage() {
     setMutation("complete");
     setError(null);
     try {
-      const updated = await completePurchaseOrder(selected.id);
+      const completed = await completePurchaseOrder(selected.id);
+      let updated = completed;
+      try {
+        updated = await getPurchaseOrder(completed.id);
+      } catch {
+        // The completion succeeded; keep its response if the detail refresh fails.
+      }
       setSelected(updated);
       setNotice(`${poReference(updated.po_number)} was completed.`);
       success("Purchase Order completed successfully.");
@@ -620,6 +628,15 @@ export default function PurchaseOrdersPage() {
               <DialogFooter>
                 {selected && (
                   <>
+                    {selected.status === "COMPLETED" && (
+                      <Button
+                        variant="outline"
+                        onClick={() => downloadPurchaseOrderReceipt(selected)}
+                      >
+                        <DownloadIcon className="size-4" />
+                        Download Receipt
+                      </Button>
+                    )}
                     {canCancel && (
                       <Button
                         variant="destructive"

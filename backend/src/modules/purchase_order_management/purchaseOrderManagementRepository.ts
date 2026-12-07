@@ -92,6 +92,7 @@ interface QuotationsListContext {
   tenant_id: string;
   company_id: string;
   rfq_id: string;
+  user_id: string;
 }
 
 interface GetQuotationContext {
@@ -99,6 +100,7 @@ interface GetQuotationContext {
   company_id: string;
   rfq_id: string;
   quotation_id: string;
+  user_id: string;
 }
 
 interface UpdateRfqsContext {
@@ -736,6 +738,11 @@ export class PurchaseOrderManagementRepository {
       },
       include: {
         items: true,
+        quotation_reads: {
+          where: { user_id: data.user_id },
+          select: { read_at: true },
+          take: 1,
+        },
         supplier: {
           select: {
             id: true,
@@ -756,7 +763,11 @@ export class PurchaseOrderManagementRepository {
     });
   }
 
-  async getAllQuotations(data: { tenant_id: string; company_id: string }) {
+  async getAllQuotations(data: {
+    tenant_id: string;
+    company_id: string;
+    user_id: string;
+  }) {
     return prisma.supplierQuotation.findMany({
       where: {
         tenant_id: data.tenant_id,
@@ -765,6 +776,11 @@ export class PurchaseOrderManagementRepository {
       orderBy: { created_at: "desc" },
       include: {
         items: true,
+        quotation_reads: {
+          where: { user_id: data.user_id },
+          select: { read_at: true },
+          take: 1,
+        },
         rfq: { select: { id: true, rfq_number: true, title: true } },
         supplier: { select: { id: true, supplier_code: true } },
       },
@@ -790,6 +806,11 @@ export class PurchaseOrderManagementRepository {
       },
       include: {
         items: true,
+        quotation_reads: {
+          where: { user_id: data.user_id },
+          select: { read_at: true },
+          take: 1,
+        },
         rfq: {
           select: {
             id: true,
@@ -804,8 +825,43 @@ export class PurchaseOrderManagementRepository {
     });
   }
 
+  async markQuotationRead(data: {
+    tenant_id: string;
+    company_id: string;
+    rfq_id: string;
+    quotation_id: string;
+    user_id: string;
+  }) {
+    const quotation = await prisma.supplierQuotation.findFirst({
+      where: {
+        id: data.quotation_id,
+        tenant_id: data.tenant_id,
+        company_id: data.company_id,
+        rfq_id: data.rfq_id,
+      },
+      select: { id: true },
+    });
+
+    if (!quotation) return null;
+
+    return prisma.supplierQuotationRead.upsert({
+      where: {
+        supplier_quotation_id_user_id: {
+          supplier_quotation_id: quotation.id,
+          user_id: data.user_id,
+        },
+      },
+      create: {
+        supplier_quotation_id: quotation.id,
+        user_id: data.user_id,
+      },
+      update: {},
+      select: { read_at: true },
+    });
+  }
+
   async getPO(data: POContext) {
-    return prisma.purchaseOrder.findFirst({
+    const purchaseOrder = await prisma.purchaseOrder.findFirst({
       where: {
         id: data.po_id,
         tenant_id: data.tenant_id,
@@ -818,6 +874,9 @@ export class PurchaseOrderManagementRepository {
             id: true,
             legal_name: true,
             display_name: true,
+            address: true,
+            contact_email: true,
+            contact_phone: true,
           },
         },
         supplier: {
@@ -827,6 +886,9 @@ export class PurchaseOrderManagementRepository {
                 id: true,
                 legal_name: true,
                 display_name: true,
+                address: true,
+                contact_email: true,
+                contact_phone: true,
               },
             },
           },
@@ -854,6 +916,62 @@ export class PurchaseOrderManagementRepository {
         },
       },
     });
+
+    if (!purchaseOrder) return null;
+
+    const [completionEvent, approvalRequest] = await Promise.all([
+      purchaseOrder.status === "COMPLETED"
+        ? prisma.auditTrail.findFirst({
+            where: {
+              tenant_id: data.tenant_id,
+              entity_type: "PURCHASE_ORDER",
+              entity_id: purchaseOrder.id,
+              action: "COMPLETED",
+            },
+            select: { created_at: true },
+          })
+        : Promise.resolve(null),
+      prisma.approvalRequest.findFirst({
+        where: {
+          tenant_id: data.tenant_id,
+          company_id: data.company_id,
+          entity_type: "PURCHASE_ORDER",
+          entity_id: purchaseOrder.id,
+        },
+        select: {
+          actions: {
+            where: { tenant_id: data.tenant_id },
+            orderBy: { acted_at: "asc" },
+            select: {
+              action: true,
+              acted_at: true,
+              acted_by_user: {
+                select: {
+                  tenant_id: true,
+                  first_name: true,
+                  last_name: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+
+    return {
+      ...purchaseOrder,
+      completion_date: completionEvent?.created_at ?? null,
+      approval_actions:
+        approvalRequest?.actions.map((action) => ({
+          action: action.action,
+          acted_at: action.acted_at,
+          actor_name:
+            action.acted_by_user.tenant_id === data.tenant_id
+              ? `${action.acted_by_user.first_name} ${action.acted_by_user.last_name}`.trim() ||
+                null
+              : null,
+        })) ?? [],
+    };
   }
 
   // Update

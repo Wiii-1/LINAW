@@ -1,14 +1,24 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     $transaction: vi.fn(),
+    supplier: { findFirst: vi.fn() },
+    supplierQuotation: {
+      findMany: vi.fn(),
+      findFirst: vi.fn(),
+    },
+    supplierQuotationRead: { upsert: vi.fn() },
   },
 }));
 
 vi.mock("../../../config/database.js", () => ({ prisma: prismaMock }));
 
 import { SupplierManagementPortalRepository } from "../../../modules/supplier_management/supplierManagementPortal/supplierManagementPortalRepository.js";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe("SupplierManagementPortalRepository.submitQuotation", () => {
   it("allocates a date-scoped human-readable quotation number", async () => {
@@ -64,5 +74,122 @@ describe("SupplierManagementPortalRepository.submitQuotation", () => {
 
     expect(tx.$executeRaw).toHaveBeenCalledOnce();
     expect(result?.quotation_number).toBe("QUO-20261110-1001");
+  });
+});
+
+describe("SupplierManagementPortalRepository quotation read state", () => {
+  it("loads only the authenticated supplier user's read projection", async () => {
+    prismaMock.supplierQuotation.findMany.mockResolvedValue([]);
+
+    await new SupplierManagementPortalRepository().getQuotations({
+      supplier_id: "supplier-id",
+      user_id: "supplier-user-id",
+    });
+
+    expect(prismaMock.supplierQuotation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { supplier_id: "supplier-id" },
+        include: expect.objectContaining({
+          quotation_reads: {
+            where: { user_id: "supplier-user-id" },
+            select: { read_at: true },
+            take: 1,
+          },
+        }),
+      }),
+    );
+  });
+
+  it("loads only the authenticated supplier user's read state on detail", async () => {
+    prismaMock.supplierQuotation.findFirst.mockResolvedValue(null);
+
+    await new SupplierManagementPortalRepository().getQuotation({
+      quotation_id: "quote-id",
+      supplier_id: "supplier-id",
+      user_id: "supplier-user-id",
+    });
+
+    expect(prismaMock.supplierQuotation.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "quote-id", supplier_id: "supplier-id" },
+        include: expect.objectContaining({
+          quotation_reads: {
+            where: { user_id: "supplier-user-id" },
+            select: { read_at: true },
+            take: 1,
+          },
+        }),
+      }),
+    );
+  });
+
+  it("preserves the first timestamp on repeated marks and isolates users", async () => {
+    const readAt = new Date("2026-12-07T10:00:00.000Z");
+    prismaMock.supplierQuotation.findFirst.mockResolvedValue({ id: "quote-id" });
+    prismaMock.supplierQuotationRead.upsert.mockResolvedValue({ read_at: readAt });
+    const repository = new SupplierManagementPortalRepository();
+    const baseInput = {
+      quotation_id: "quote-id",
+      supplier_id: "supplier-id",
+    };
+
+    const first = await repository.markQuotationRead({
+      ...baseInput,
+      user_id: "supplier-user-a",
+    });
+    const repeated = await repository.markQuotationRead({
+      ...baseInput,
+      user_id: "supplier-user-a",
+    });
+    await repository.markQuotationRead({
+      ...baseInput,
+      user_id: "supplier-user-b",
+    });
+
+    expect(first?.read_at).toBe(readAt);
+    expect(repeated?.read_at).toBe(readAt);
+    expect(prismaMock.supplierQuotationRead.upsert).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: {
+          supplier_quotation_id_user_id: {
+            supplier_quotation_id: "quote-id",
+            user_id: "supplier-user-a",
+          },
+        },
+        update: {},
+      }),
+    );
+    expect(prismaMock.supplierQuotationRead.upsert).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        where: {
+          supplier_quotation_id_user_id: {
+            supplier_quotation_id: "quote-id",
+            user_id: "supplier-user-b",
+          },
+        },
+      }),
+    );
+  });
+
+  it("does not mark quotations owned by another supplier", async () => {
+    prismaMock.supplierQuotation.findFirst.mockResolvedValue(null);
+
+    const result = await new SupplierManagementPortalRepository().markQuotationRead({
+      quotation_id: "other-quote-id",
+      supplier_id: "authenticated-supplier-id",
+      user_id: "supplier-user-id",
+    });
+
+    expect(result).toBeNull();
+    expect(prismaMock.supplierQuotation.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "other-quote-id",
+        supplier_id: "authenticated-supplier-id",
+      },
+      select: { id: true },
+    });
+    expect(prismaMock.supplierQuotationRead.upsert).not.toHaveBeenCalled();
   });
 });

@@ -11,6 +11,7 @@ import type {
   listAudit,
   searchAudit,
 } from "./auditTrailValidator.js";
+import { presentAuditSnapshot } from "./auditTrailPresentation.js";
 
 type CreateAuditTrailInput = {
   purchaseOrderId: string;
@@ -63,16 +64,20 @@ export class AuditTrailService {
       take: page_size,
     });
 
-    const auditTrails = result.records.map((record) => ({
-      ...record,
-      blockchain_ref: record.blockchain_ref
-        ? {
-            ...record.blockchain_ref,
-            block_number:
-              record.blockchain_ref.block_number?.toString() ?? null,
-          }
-        : null,
-    }));
+    const auditTrails = result.records.map((record) => {
+      const { actor_user, ...auditRecord } = record;
+      return {
+        ...auditRecord,
+        actor_name: this.getActorName(actor_user, tenant_id),
+        blockchain_ref: record.blockchain_ref
+          ? {
+              ...record.blockchain_ref,
+              block_number:
+                record.blockchain_ref.block_number?.toString() ?? null,
+            }
+          : null,
+      };
+    });
 
     return {
       audit_trails: auditTrails,
@@ -107,11 +112,37 @@ export class AuditTrailService {
     }
 
     const blockchainRecord = await this.blockchainAdapter.getAudit(audit.id);
+    const { actor_user, entity_reference, ...auditRecord } = audit;
 
     return {
-      audit,
+      audit: {
+        ...auditRecord,
+        blockchain_ref: auditRecord.blockchain_ref
+          ? {
+              ...auditRecord.blockchain_ref,
+              block_number:
+                auditRecord.blockchain_ref.block_number?.toString() ?? null,
+            }
+          : null,
+        actor_name: this.getActorName(actor_user, tenant_id),
+        entity_reference,
+        snapshot_presentation: presentAuditSnapshot(audit.snapshot_json),
+      },
       blockchain: blockchainRecord,
     };
+  }
+
+  private getActorName(
+    actor: {
+      tenant_id: string;
+      first_name: string;
+      last_name: string;
+    } | null,
+    tenantId: string,
+  ) {
+    if (!actor || actor.tenant_id !== tenantId) return null;
+    const fullName = `${actor.first_name} ${actor.last_name}`.trim();
+    return fullName || null;
   }
 
   async auditIntegrity(data: auditIntegrity) {

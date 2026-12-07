@@ -128,6 +128,26 @@ export class SupplierManagementPortalController {
     });
   };
 
+  markQuotationRead = async (c: Context<AppContext>) => {
+    const { user_id, tenant_id, company_id } = c.var.user;
+
+    if (!company_id) {
+      throw new NotFoundError("User does not belong to a company");
+    }
+
+    const { quotationId } = SupplierQuotationIdSchema.parse({
+      quotationId: c.req.param("quotationId"),
+    });
+    const readStatus = await this.service.markQuotationRead({
+      user_id,
+      tenant_id,
+      company_id,
+      quotation_id: quotationId,
+    });
+
+    return c.json({ success: true, ...readStatus }, 200);
+  };
+
   // ====================
   // Submit Supplier Quotation
   // ====================

@@ -29,9 +29,11 @@ import {
 } from "@/app/api/purchase-requisition/client";
 import {
   createRfq,
+  getRfqQuotation,
   listProcurementQueue,
   listRfqQuotations,
   listRfqs,
+  markRfqQuotationRead,
   publishRfq,
   RfqApiError,
   selectRfqQuotation,
@@ -42,6 +44,11 @@ import {
 import { type DataTableFeatures } from "@/types/data-table-features";
 import { getApplicationTodayDate } from "@/lib/application-date";
 import { useToast } from "@/components/toast-provider";
+import {
+  openQuotationAndMarkRead,
+  quotationReadPresentation,
+  sortQuotationsUnreadFirst,
+} from "@/lib/quotation-read-state";
 
 const formSchema = z
   .object({
@@ -151,6 +158,8 @@ export function RfqWorkspace() {
   const [rfqOpen, setRfqOpen] = useState(false);
   const [rfqDetail, setRfqDetail] = useState<Rfq | null>(null);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [quotationDetail, setQuotationDetail] = useState<Quotation | null>(null);
+  const [quotationDetailLoading, setQuotationDetailLoading] = useState(false);
   const [form, setForm] = useState({
     title: "",
     description: "",
@@ -317,9 +326,35 @@ export function RfqWorkspace() {
     setRfqDetail(rfq);
     setQuotations([]);
     try {
-      setQuotations(await listRfqQuotations(rfq.id));
+      setQuotations(
+        sortQuotationsUnreadFirst(await listRfqQuotations(rfq.id)),
+      );
     } catch (requestError) {
       setError(errorMessage(requestError));
+    }
+  }
+
+  async function openQuotation(quotation: Quotation) {
+    if (!rfqDetail || quotationDetailLoading) return;
+    setQuotationDetailLoading(true);
+    setError(null);
+    try {
+      const openedQuotation = await openQuotationAndMarkRead(
+        () => getRfqQuotation(rfqDetail.id, quotation.id),
+        () => markRfqQuotationRead(rfqDetail.id, quotation.id),
+      );
+      setQuotationDetail(openedQuotation);
+      setQuotations((current) =>
+        sortQuotationsUnreadFirst(
+          current.map((item) =>
+            item.id === quotation.id ? { ...item, ...openedQuotation } : item,
+          ),
+        ),
+      );
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setQuotationDetailLoading(false);
     }
   }
 
@@ -599,13 +634,21 @@ export function RfqWorkspace() {
                     {quotations.map((quotation) => (
                       <div
                         key={quotation.id}
-                          className="grid gap-4 rounded-xl border border-border/70 bg-background p-4 text-sm shadow-sm transition-colors hover:border-border hover:bg-muted/20 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center"
+                          className={`grid gap-4 rounded-xl border p-4 text-sm shadow-sm transition-colors hover:border-border sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:items-center ${quotationReadPresentation(quotation.is_read).cardClassName}`}
                       >
                           <div className="min-w-0">
-                            <p className="truncate font-medium">
-                            {quotation.quotation_number}
+                              <p className="flex items-center gap-2 truncate">
+                                {quotationReadPresentation(quotation.is_read).unread && (
+                                  <span
+                                    aria-label="Unread quotation"
+                                    className="size-2 shrink-0 rounded-full bg-primary"
+                                  />
+                                )}
+                              <span className={`truncate ${quotationReadPresentation(quotation.is_read).identifierClassName}`}>
+                                {quotation.quotation_number}
+                              </span>
                           </p>
-                            <p className="mt-1 truncate text-xs text-muted-foreground">
+                              <p className={`mt-1 truncate text-xs text-muted-foreground ${quotationReadPresentation(quotation.is_read).supplierClassName}`}>
                             {quotation.supplier?.supplier_code ??
                               "Supplier unavailable"}
                           </p>
@@ -616,6 +659,15 @@ export function RfqWorkspace() {
                             </p>
                             <StatusBadge status={quotation.status} />
                           </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void openQuotation(quotation)}
+                            disabled={quotationDetailLoading}
+                            className="w-full sm:w-auto"
+                          >
+                            View details
+                          </Button>
                           <Button
                             size="sm"
                             onClick={() => void selectQuotation(quotation)}
@@ -641,6 +693,86 @@ export function RfqWorkspace() {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setRfqDetail(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={Boolean(quotationDetail) || quotationDetailLoading}
+        onOpenChange={(open) => {
+          if (!open) setQuotationDetail(null);
+        }}
+      >
+        <DialogContent className="max-h-[85svh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {quotationDetail?.quotation_number ?? "Quotation details"}
+            </DialogTitle>
+            <DialogDescription>
+              Submitted supplier offer and item pricing.
+            </DialogDescription>
+          </DialogHeader>
+          {quotationDetail && (
+            <div className="space-y-5">
+              <div className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2">
+                <Info label="Status" value={display(quotationDetail.status)} />
+                <Info
+                  label="Submitted"
+                  value={dateFormat(quotationDetail.submitted_at)}
+                />
+                <Info
+                  label="Valid until"
+                  value={dateFormat(quotationDetail.valid_until)}
+                />
+                <Info
+                  label="Total"
+                  value={`${quotationDetail.total_amount} ${quotationDetail.currency_code}`}
+                />
+              </div>
+              <div>
+                <h3 className="mb-3 text-sm font-semibold">Quoted items</h3>
+                <div className="divide-y rounded-lg border">
+                  {(quotationDetail.items ?? []).map((item) => (
+                    <div
+                      key={item.id ?? item.line_no}
+                      className="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3 text-sm"
+                    >
+                      <div>
+                        <p className="font-medium">Line {item.line_no}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Quantity {item.quoted_quantity} · Unit price {item.unit_price} {quotationDetail.currency_code}
+                        </p>
+                        {item.remarks && (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {item.remarks}
+                          </p>
+                        )}
+                      </div>
+                      <p className="font-medium tabular-nums">
+                        {item.total_price} {quotationDetail.currency_code}
+                      </p>
+                    </div>
+                  ))}
+                  {(quotationDetail.items ?? []).length === 0 && (
+                    <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+                      No line item details are available.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          {quotationDetailLoading && !quotationDetail && (
+            <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+              <Loader2Icon className="size-4 animate-spin" /> Loading quotation
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setQuotationDetail(null)}
+            >
               Close
             </Button>
           </DialogFooter>

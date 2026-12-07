@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditTrailService } from "../../../modules/audit_trail/auditTrailService.js";
 
 const repository = {
+  listAudits: vi.fn(),
+  findAuditByid: vi.fn(),
   findAuditByEvent: vi.fn(),
   findAuditForVerification: vi.fn(),
   findById: vi.fn(),
@@ -309,5 +311,135 @@ describe("AuditTrailService.createPOMAuditTrail", () => {
       databaseHash: storedHash,
       currentHash: storedHash,
     });
+  });
+
+  it("returns tenant-scoped actor and business references for report details", async () => {
+    const snapshot = {
+      purchase_order_id: "9a4032f3-0ecb-4eac-bb3e-f3ef8a9bd642",
+      po_number: "PO-20261110-001",
+      company: {
+        id: "97f87690-9f45-4d54-9aec-2025c3f7cb7e",
+        name: "Aqui",
+      },
+    };
+    repository.findById.mockResolvedValue({ tenant_id: "tenant-id" });
+    repository.findAuditByid.mockResolvedValue({
+      id: "audit-id",
+      tenant_id: "tenant-id",
+      actor_user_id: "actor-id",
+      actor_user: {
+        tenant_id: "tenant-id",
+        first_name: "Ada",
+        last_name: "Lovelace",
+      },
+      entity_type: "PURCHASE_ORDER",
+      entity_id: "9a4032f3-0ecb-4eac-bb3e-f3ef8a9bd642",
+      entity_reference: "PO-20261110-001",
+      action: "COMPLETED",
+      result: "SUCCESS",
+      snapshot_json: snapshot,
+      created_at: new Date("2026-11-10T01:03:00.000Z"),
+      hash: { hash_algorithm: "SHA-256", hash_value: "stored-hash" },
+      blockchain_ref: {
+        network_ref: "test-network",
+        blockchain_transaction_hash: "0xtransaction",
+        block_number: 42n,
+        anchored_at: new Date("2026-11-10T01:04:00.000Z"),
+      },
+    });
+    blockchainAdapter.getAudit.mockResolvedValue({
+      auditId: "audit-id",
+      hashValue: "stored-hash",
+      eventType: "COMPLETED",
+      anchoredAt: 1_794_270_240,
+    });
+
+    const service = new AuditTrailService(
+      repository as never,
+      blockchainAdapter as never,
+    );
+    const result = await service.searchAudit({
+      audit_id: "audit-id",
+      user_id: "user-id",
+      tenant_id: "tenant-id",
+      company_id: "company-id",
+    });
+
+    expect(repository.findAuditByid).toHaveBeenCalledWith(
+      "audit-id",
+      "tenant-id",
+      "company-id",
+    );
+    expect(result.audit).toEqual(
+      expect.objectContaining({
+        actor_user_id: "actor-id",
+        actor_name: "Ada Lovelace",
+        entity_id: "9a4032f3-0ecb-4eac-bb3e-f3ef8a9bd642",
+        entity_reference: "PO-20261110-001",
+        blockchain_ref: expect.objectContaining({ block_number: "42" }),
+        hash: expect.objectContaining({ hash_value: "stored-hash" }),
+        snapshot_json: snapshot,
+        snapshot_presentation: {
+          "Purchase order number": "PO-20261110-001",
+          Company: { Name: "Aqui" },
+        },
+      }),
+    );
+    expect(result.blockchain).toEqual(
+      expect.objectContaining({ hashValue: "stored-hash" }),
+    );
+  });
+
+  it("handles missing actor records without exposing the actor UUID", async () => {
+    repository.findById.mockResolvedValue({ tenant_id: "tenant-id" });
+    repository.findAuditByid.mockResolvedValue({
+      id: "audit-id",
+      tenant_id: "tenant-id",
+      actor_user_id: "deleted-actor-id",
+      actor_user: null,
+      entity_type: "RFQ",
+      entity_id: "rfq-id",
+      entity_reference: "RFQ-20261110-001",
+      action: "RFQ_CREATED",
+      result: null,
+      snapshot_json: { rfq_number: "RFQ-20261110-001" },
+      created_at: new Date("2026-11-10T01:03:00.000Z"),
+      hash: null,
+      blockchain_ref: null,
+    });
+    blockchainAdapter.getAudit.mockResolvedValue(null);
+    const service = new AuditTrailService(
+      repository as never,
+      blockchainAdapter as never,
+    );
+
+    const result = await service.searchAudit({
+      audit_id: "audit-id",
+      user_id: "user-id",
+      tenant_id: "tenant-id",
+      company_id: "company-id",
+    });
+
+    expect(result.audit.actor_name).toBeNull();
+    expect(result.audit.entity_reference).toBe("RFQ-20261110-001");
+  });
+
+  it("does not return report details for an out-of-scope audit", async () => {
+    repository.findById.mockResolvedValue({ tenant_id: "tenant-id" });
+    repository.findAuditByid.mockResolvedValue(null);
+    const service = new AuditTrailService(
+      repository as never,
+      blockchainAdapter as never,
+    );
+
+    await expect(
+      service.searchAudit({
+        audit_id: "audit-id",
+        user_id: "user-id",
+        tenant_id: "tenant-id",
+        company_id: "other-company-id",
+      }),
+    ).rejects.toThrow("Audit trail not found");
+    expect(blockchainAdapter.getAudit).not.toHaveBeenCalled();
   });
 });

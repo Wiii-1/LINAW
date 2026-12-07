@@ -16,6 +16,10 @@ import type {
 } from "./purchaseOrderManagementValidator";
 
 import { ConflictError } from "../../shared/errors/appError.js";
+import {
+  sortQuotationsUnreadFirst,
+  withQuotationReadStatus,
+} from "../../shared/quotationReadStatus.js";
 import Decimal from "decimal.js";
 import {
   PURCHASE_ORDER_AUDIT_EVENT,
@@ -678,20 +682,29 @@ export class PurchaseOrderManagementService {
       throw new NotFoundError("RFQ does not exist");
     }
 
-    return await this.repository.getQuotationList({
+    const quotations = await this.repository.getQuotationList({
       tenant_id: input.tenant_id,
       company_id: input.company_id,
       rfq_id: input.params.rfqId,
+      user_id: input.user_id,
     });
+    return sortQuotationsUnreadFirst(quotations.map(withQuotationReadStatus));
   }
 
-  async getAllQuotations(input: { tenant_id: string; company_id: string }) {
+  async getAllQuotations(input: {
+    tenant_id: string;
+    company_id: string;
+    user_id: string;
+  }) {
     const [list, total] = await Promise.all([
       this.repository.getAllQuotations(input),
       this.repository.countQuotations(input),
     ]);
 
-    return { list, total };
+    return {
+      list: sortQuotationsUnreadFirst(list.map(withQuotationReadStatus)),
+      total,
+    };
   }
 
   async getQuotation(input: ServiceQuotationParam) {
@@ -700,13 +713,35 @@ export class PurchaseOrderManagementService {
       company_id: input.company_id,
       rfq_id: input.params.rfqId,
       quotation_id: input.params.quotationId,
+      user_id: input.user_id,
     });
 
     if (!quotation) {
       throw new NotFoundError("Quotation does not exist");
     }
 
-    return quotation;
+    return withQuotationReadStatus(quotation);
+  }
+
+  async markQuotationRead(input: {
+    user_id: string;
+    tenant_id: string;
+    company_id: string;
+    params: QuotationParams;
+  }) {
+    const readRecord = await this.repository.markQuotationRead({
+      tenant_id: input.tenant_id,
+      company_id: input.company_id,
+      rfq_id: input.params.rfqId,
+      quotation_id: input.params.quotationId,
+      user_id: input.user_id,
+    });
+
+    if (!readRecord) {
+      throw new NotFoundError("Quotation does not exist");
+    }
+
+    return { is_read: true, read_at: readRecord.read_at };
   }
 
   async getPO(input: ServicesPurchaseOrderIdParam) {

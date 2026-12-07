@@ -45,6 +45,7 @@ interface DataTableProps<TData extends RowData> {
   exportFileName?: string;
   enableExport?: boolean;
   onRowClick?: (row: TData) => void;
+  getRowClassName?: (row: TData) => string | undefined;
 }
 
 const downloadBlob = (blob: Blob, fileName: string) => {
@@ -121,6 +122,7 @@ export function DataTable<TData extends RowData>({
   exportFileName = "export",
   enableExport = false,
   onRowClick,
+  getRowClassName,
 }: Readonly<DataTableProps<TData>>) {
   const comfortableColumnWidths: Record<string, string> = {
     id: "min-w-[7rem]",
@@ -313,7 +315,12 @@ export function DataTable<TData extends RowData>({
                   <TableRow
                     key={row.id}
                     data-state={row.getIsSelected() && "selected"}
-                    className={onRowClick ? "cursor-pointer" : undefined}
+                    className={[
+                      onRowClick ? "cursor-pointer" : "",
+                      getRowClassName?.(row.original) ?? "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined}
                     onClick={() => onRowClick?.(row.original)}
                   >
                     {row.getVisibleCells().map((cell) => (
