@@ -83,16 +83,28 @@ export class AuditTrailRepository {
     const [purchaseOrders, rfqs, quotations] = await Promise.all([
       prisma.purchaseOrder.findMany({
         where: { tenant_id: input.tenantId, company_id: input.companyId },
-        select: { id: true },
+        select: { id: true, po_number: true },
       }),
       prisma.rFQ.findMany({
         where: { tenant_id: input.tenantId, company_id: input.companyId },
-        select: { id: true },
+        select: { id: true, rfq_number: true },
       }),
       prisma.supplierQuotation.findMany({
         where: { tenant_id: input.tenantId, company_id: input.companyId },
-        select: { id: true },
+        select: { id: true, quotation_number: true },
       }),
+    ]);
+
+    const entityReferences = new Map<string, string>([
+      ...purchaseOrders.map((record) => [
+        `PURCHASE_ORDER:${record.id}`,
+        record.po_number,
+      ] as const),
+      ...rfqs.map((record) => [`RFQ:${record.id}`, record.rfq_number] as const),
+      ...quotations.map((record) => [
+        `SUPPLIER_QUOTATION:${record.id}`,
+        record.quotation_number,
+      ] as const),
     ]);
 
     const entityScopes = [
@@ -150,6 +162,13 @@ export class AuditTrailRepository {
           result: true,
           created_at: true,
           actor_user_id: true,
+          actor_user: {
+            select: {
+              tenant_id: true,
+              first_name: true,
+              last_name: true,
+            },
+          },
           hash: {
             select: {
               hash_algorithm: true,
@@ -171,7 +190,15 @@ export class AuditTrailRepository {
       prisma.auditTrail.count({ where }),
     ]);
 
-    return { records, total };
+    return {
+      records: records.map((record) => ({
+        ...record,
+        entity_reference:
+          entityReferences.get(`${record.entity_type}:${record.entity_id}`) ??
+          null,
+      })),
+      total,
+    };
   }
 
   async findAuditByid(auditId: string, tenantId: string, companyId: string) {
@@ -179,6 +206,29 @@ export class AuditTrailRepository {
       where: {
         id: auditId,
         tenant_id: tenantId,
+      },
+      include: {
+        actor_user: {
+          select: {
+            tenant_id: true,
+            first_name: true,
+            last_name: true,
+          },
+        },
+        hash: {
+          select: {
+            hash_algorithm: true,
+            hash_value: true,
+          },
+        },
+        blockchain_ref: {
+          select: {
+            network_ref: true,
+            blockchain_transaction_hash: true,
+            block_number: true,
+            anchored_at: true,
+          },
+        },
       },
     });
 
@@ -194,7 +244,7 @@ export class AuditTrailRepository {
               tenant_id: tenantId,
               company_id: companyId,
             },
-            select: { id: true },
+            select: { id: true, po_number: true },
           })
         : audit.entity_type === "RFQ"
           ? await prisma.rFQ.findFirst({
@@ -203,7 +253,7 @@ export class AuditTrailRepository {
                 tenant_id: tenantId,
                 company_id: companyId,
               },
-              select: { id: true },
+              select: { id: true, rfq_number: true },
             })
           : audit.entity_type === "SUPPLIER_QUOTATION"
             ? await prisma.supplierQuotation.findFirst({
@@ -212,11 +262,27 @@ export class AuditTrailRepository {
                   tenant_id: tenantId,
                   company_id: companyId,
                 },
-                select: { id: true },
+                select: { id: true, quotation_number: true },
               })
             : null;
 
-    return entity ? audit : null;
+    if (!entity) return null;
+
+    return {
+      ...audit,
+      entity_reference:
+        audit.entity_type === "PURCHASE_ORDER"
+          ? "po_number" in entity
+            ? entity.po_number
+            : null
+          : audit.entity_type === "RFQ"
+            ? "rfq_number" in entity
+              ? entity.rfq_number
+              : null
+            : "quotation_number" in entity
+              ? entity.quotation_number
+              : null,
+    };
   }
 
   async findAuditByEvent(

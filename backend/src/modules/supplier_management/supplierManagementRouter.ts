@@ -132,6 +132,12 @@ export function createSupplierManagement() {
     portalController.getQuotation,
   );
 
+  router.post(
+    "/supplier-portal/quotations/:quotationId/read",
+    Authorize(systemPermissions.supplier.read),
+    portalController.markQuotationRead,
+  );
+
   // POST
   router.post(
     "/supplier-portal/rfqs/:rfqId/quotations",

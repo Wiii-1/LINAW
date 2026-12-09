@@ -57,6 +57,7 @@ export type Rfq = {
     display_name?: string | null;
     name?: string | null;
   } | null;
+  purchase_requisition?: { pr_number?: string | null } | null;
   items?: RfqItem[];
   [key: string]: unknown;
 };
@@ -67,7 +68,6 @@ export type QuotationItem = {
   quoted_quantity?: string | number | null;
   unit_price?: string | number | null;
   line_total?: string | number | null;
-  lead_time_days?: number | null;
   remarks?: string | null;
   [key: string]: unknown;
 };
@@ -82,6 +82,8 @@ export type Quotation = {
   valid_until?: string | null;
   created_at?: string | null;
   submitted_at?: string | null;
+  is_read?: boolean;
+  read_at?: string | null;
   rfq?: Rfq | null;
   items?: QuotationItem[];
   [key: string]: unknown;
@@ -199,6 +201,14 @@ export function getQuotation(quotationId: string): Promise<Quotation> {
   return request(`/supplier-portal/quotations/${quotationId}`);
 }
 
+export function markQuotationRead(
+  quotationId: string,
+): Promise<{ success: true; is_read: true; read_at: string }> {
+  return request(`/supplier-portal/quotations/${quotationId}/read`, {
+    method: "POST",
+  });
+}
+
 export type QuotationInput = {
   currency_code?: string;
   valid_until?: string;
@@ -206,7 +216,6 @@ export type QuotationInput = {
     rfq_item_id: string;
     quoted_quantity: number;
     unit_price: number;
-    lead_time_days?: number;
     remarks?: string;
   }>;
 };

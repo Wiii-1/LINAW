@@ -21,6 +21,9 @@ type Company = {
   id?: string;
   legal_name?: string;
   display_name?: string;
+  address?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
 };
 
 type SupplierQuotationItem = {
@@ -48,6 +51,8 @@ export type PurchaseOrder = {
   supplier_quotation_id?: string | null;
   order_date?: string | null;
   expected_delivery_date?: string | null;
+  approved_at?: string | null;
+  completion_date?: string | null;
   company?: Company | null;
   supplier?: {
     id?: string;
@@ -84,6 +89,11 @@ export type PurchaseOrder = {
     items?: SupplierQuotationItem[];
   } | null;
   items?: PurchaseOrderItem[];
+  approval_actions?: Array<{
+    action: string;
+    acted_at: string;
+    actor_name: string | null;
+  }>;
 };
 
 type ListResponse = { list: PurchaseOrder[]; total: number };

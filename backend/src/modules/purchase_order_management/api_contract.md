@@ -74,6 +74,7 @@ The service then scopes resource queries by the authenticated `tenant_id` and `c
 | POST   | `/api/purchase-orders/rfqs`                                       | Create a draft RFQ                          | Bearer token and company context | `purchase_order:create_rfq`       |
 | POST   | `/api/purchase-orders/rfqs/:rfqId/publish`                        | Publish a draft RFQ                         | Bearer token and company context | `purchase_order:update_rfq`       |
 | POST   | `/api/purchase-orders/rfqs/:rfqId/quotations/:quotationId/select` | Select a supplier quotation and create a PO | Bearer token and company context | `purchase_order:accept_quotation` |
+| POST   | `/api/purchase-orders/rfqs/:rfqId/quotations/:quotationId/read`   | Mark an in-scope quotation read for the caller | Bearer token and company context | `purchase_order:read` |
 | GET    | `/api/purchase-orders/procurement-queue`                          | List approved requisitions without RFQs     | Bearer token and company context | `purchase_order:read`             |
 | GET    | `/api/purchase-orders/`                                           | List purchase orders                        | Bearer token and company context | `purchase_order:read`             |
 | GET    | `/api/purchase-orders/rfqs`                                       | List RFQs                                   | Bearer token and company context | `purchase_order:read`             |
@@ -240,7 +241,7 @@ The router registers the root child path as `/`; deployed behavior for omitting 
 
 **Purpose:** Lists all supplier quotations in the authenticated tenant/company.
 
-**Success Response:** `200` with `{ "success": true, "list": [<SupplierQuotation including items, selected RFQ summary, and supplier summary>], "total": number }`.
+**Success Response:** `200` with `{ "success": true, "list": [<SupplierQuotation including items, selected RFQ summary, supplier summary, is_read, and read_at>], "total": number }`. Results are unread-first and newest-first within each read group. The endpoint remains unpaginated and does not mutate read state.
 
 **Errors:** `404` without company context; `401`, `403`, or `500` as shared. No pagination or filters.
 
@@ -250,7 +251,9 @@ The router registers the root child path as `/`; deployed behavior for omitting 
 
 **Path Parameters:** `rfqId` UUID.
 
-**Success Response:** `200` with `{ "success": true, "QuotationList": [<SupplierQuotation including items>] }`.
+**Success Response:** `200` with `{ "success": true, "QuotationList": [<SupplierQuotation including items, is_read, and read_at>] }`.
+
+Read fields belong to the authenticated buyer user. Results are ordered unread-first, then newest-first within each read group. This endpoint is unpaginated and does not change read state.
 
 **Errors:** `404` for missing/scoped RFQ; `422` for invalid UUID; `401`, `403`, or `500` as shared.
 
@@ -260,17 +263,27 @@ The router registers the root child path as `/`; deployed behavior for omitting 
 
 **Path Parameters:** `rfqId` and `quotationId` UUIDs.
 
-**Success Response:** `200` with `{ "success": true, "Quotation": <SupplierQuotation including items> }`.
+**Success Response:** `200` with `{ "success": true, "Quotation": <SupplierQuotation including items, is_read, and read_at> }`. The detail read does not change read state.
 
 **Errors:** `404` if absent, mismatched to RFQ, or outside scope; `422` for invalid IDs; `401`, `403`, or `500` as shared.
 
+### POST `/api/purchase-orders/rfqs/:rfqId/quotations/:quotationId/read`
+
+**Purpose:** Marks a quotation as read for the authenticated buyer user after explicit detail open.
+
+**Authorization and scope:** Requires `purchase_order:read`, company context, and a quotation matching the path RFQ, authenticated tenant, and authenticated company. The authenticated `user_id` is the read-state owner.
+
+**Success Response:** `200` with `{ "success": true, "is_read": true, "read_at": "<timestamp>" }`. Repeated requests preserve the original read timestamp and do not create duplicate records.
+
+**Errors:** `404` for missing or out-of-scope quotations; `422` for invalid UUIDs; `401` or `403` as shared.
+
 ### GET `/api/purchase-orders/:poId`
 
-**Purpose:** Retrieves one tenant/company-scoped purchase order with items, source PR/RFQ/quotation, supplier company, and purchasing company details.
+**Purpose:** Retrieves one tenant/company-scoped purchase order with items, source PR/RFQ/quotation, supplier and purchasing company details, available approval actions, and the completion-audit timestamp for completed orders.
 
 **Path Parameters:** `poId` UUID.
 
-**Success Response:** `200` with `{ "success": true, "PO": <PurchaseOrder including items> }`.
+**Success Response:** `200` with `{ "success": true, "PO": <PurchaseOrder details> }`. The existing PO record and relations are returned with additive `completion_date` (the `COMPLETED` audit event timestamp, or `null`) and `approval_actions` (action, timestamp, and tenant-checked approver name). No completion timestamp is inferred when no completion audit event is available.
 
 **Errors:** `404` if absent/outside scope; `422` for invalid UUID; `401`, `403`, or `500` as shared.
 

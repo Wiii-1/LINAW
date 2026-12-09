@@ -1,10 +1,9 @@
+
+
 # =====================
 # Backend
 # =====================
 
-.agents
-.claude
-.windsurf
 .wrangler/
 node_modules/
 generated/
@@ -20,6 +19,3 @@ dist
 # =====================
 
 /src/generated/prisma
-
-# Cloudflare Wrangler / Miniflare local runtime state
-.wrangler/state/

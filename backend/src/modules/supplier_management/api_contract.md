@@ -85,6 +85,7 @@ Permission failures return unwrapped `403 { "message": "Forbidden" }`. Handled s
 | GET    | `/api/suppliers/supplier-portal/rfqs/:rfqId`                   | Retrieve available RFQ           | Bearer/company context | `supplier:read_rfq`                   |
 | GET    | `/api/suppliers/supplier-portal/quotations`                    | List supplier quotations         | Bearer/company context | `supplier:read`                       |
 | GET    | `/api/suppliers/supplier-portal/quotations/:quotationId`       | Retrieve supplier quotation      | Bearer/company context | `supplier:read`                       |
+| POST   | `/api/suppliers/supplier-portal/quotations/:quotationId/read`  | Mark own quotation read           | Bearer/company context | `supplier:read`                       |
 | POST   | `/api/suppliers/supplier-portal/rfqs/:rfqId/quotations`        | Submit quotation                 | Bearer/company context | `supplier:submit_quotation`           |
 
 The detail governance route contains the implemented spelling `suppliers-governce` (missing “an”); clients must use that path.
@@ -321,7 +322,7 @@ Invitation summaries contain `invitation_id`, `email`, `invitation_status`, null
 
 **Purpose:** Lists quotations belonging to the resolved supplier identity.
 
-**Success Response:** `200` with `{ "success": true, "message": "Supplier quotations retrieved successfully.", "data": [<SupplierQuotation including items>] }`.
+**Success Response:** `200` with `{ "success": true, "message": "Supplier quotations retrieved successfully.", "data": [<SupplierQuotation including items, is_read, and read_at>] }`. Read fields are scoped to the authenticated user. Results are unread-first and newest-first within each group. The GET does not change read state.
 
 **Errors:** `404` if company is not an active supplier; `403` missing `supplier:read`; `401` or `500` as shared. No pagination is implemented.
 
@@ -331,9 +332,19 @@ Invitation summaries contain `invitation_id`, `email`, `invitation_status`, null
 
 **Path Parameters:** `quotationId` must be a UUID.
 
-**Success Response:** `200` with the quotation including items under `data`.
+**Success Response:** `200` with the quotation including items, `is_read`, and nullable `read_at` under `data`. The GET does not change read state.
 
 **Errors:** `404` if inactive supplier, missing quotation, or another supplier's quotation; `422` invalid UUID; `401`, `403`, or `500` as shared.
+
+### POST `/api/suppliers/supplier-portal/quotations/:quotationId/read`
+
+**Purpose:** Marks an owned quotation as read for the authenticated supplier user after explicit detail open.
+
+**Authorization and scope:** Requires `supplier:read`. The service resolves the active supplier from the authenticated tenant/company and only accepts a quotation belonging to that supplier. Read state is stored for the authenticated `user_id`.
+
+**Success Response:** `200` with `{ "success": true, "is_read": true, "read_at": "<timestamp>" }`. Repeated requests preserve the original timestamp and do not create duplicate records.
+
+**Errors:** `404` for an inactive supplier or quotation not owned by that supplier; `422` invalid UUID; `401`, `403`, or `500` as shared.
 
 ### POST `/api/suppliers/supplier-portal/rfqs/:rfqId/quotations`
 
@@ -352,14 +363,13 @@ Invitation summaries contain `invitation_id`, `email`, `invitation_status`, null
       "rfq_item_id": "rfq-item-uuid",
       "quoted_quantity": 10,
       "unit_price": 125.5,
-      "lead_time_days": 14,
       "remarks": "Delivery included"
     }
   ]
 }
 ```
 
-`currency_code` defaults to the shared default and has currency precision checks. `valid_until` is optional and must not be in the past. Items are required and non-empty; each RFQ item ID must be UUID, quantity and unit price positive with up to four decimals, lead time an optional nonnegative integer, and remarks optional up to 1000 characters. Every RFQ item must appear exactly once.
+`currency_code` defaults to the shared default and has currency precision checks. `valid_until` is optional and must not be in the past. Items are required and non-empty; each RFQ item ID must be UUID, quantity and unit price positive with up to four decimals, and remarks optional up to 1000 characters. Every RFQ item must appear exactly once.
 
 **Success Response:** `201` with `{ "success": true, "message": "Supplier quotation submitted successfully.", "data": <created SupplierQuotation including items> }`. Service calculates line totals and total amount; clients' totals are not accepted.
 
@@ -388,7 +398,7 @@ Invitation summaries contain `invitation_id`, `email`, `invitation_status`, null
 - Use `/api/suppliers`, not the older `/api/suppliers/:supplierId` governance paths from design drafts. The live governance detail spelling is `/suppliers-governce/:supplierId`.
 - Validate invitation tokens publicly before authenticated acceptance, but acceptance revalidates token, expiry, email, membership, and lifecycle server-side.
 - Preserve exact route-specific response wrappers and messages; governance, invitations, and portal responses are not identical.
-- Use pagination only for governance suppliers and invitations. Portal lists have no pagination parameters.
+- Use pagination only for governance suppliers and invitations. Portal lists have no pagination parameters. Supplier quotation GET endpoints remain read-only; only the explicit POST read endpoint persists the caller's read state.
 - Handle `403 { message: "Forbidden" }`, shared `401/404/409/410/422/503` errors, and generic `500` responses separately.
 - Portal quotations submit calculated totals and trigger an event consumed by Purchase Order Management; supplier users cannot select quotations or create POs.
 

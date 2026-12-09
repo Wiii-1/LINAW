@@ -87,6 +87,7 @@ model User {
   generated_report_exports                  ReportExport[]                  @relation("UserGeneratedReportExports")
   requested_report_requests                 ReportRequest[]                 @relation("UserRequestedReportRequests")
   supplier_invitations                      SupplierInvitation[]            @relation("UserSupplierInvitations")
+  supplier_quotation_reads                  SupplierQuotationRead[]
   tenant                                    Tenant                          @relation(fields: [tenant_id], references: [id])
   credentials                               UserCredential?                 @relation("UserCredentials")
   roles                                     UserRole[]                      @relation("UserRoles")
@@ -234,6 +235,26 @@ model PasswordResetToken {
   @@index([tenant_id])
   @@index([user_id])
   @@index([expires_at])
+}
+
+model PendingRegistration {
+  id                   String    @id @default(uuid()) @db.Uuid
+  email                String    @unique
+  first_name           String
+  last_name            String
+  password_hash        String
+  invitation_token_hash String?
+  otp_hash             String
+  otp_expires_at       DateTime  @db.Timestamptz(6)
+  otp_attempts        Int       @default(0)
+  last_sent_at         DateTime  @db.Timestamptz(6)
+  consumed_at          DateTime? @db.Timestamptz(6)
+  verified_at          DateTime? @db.Timestamptz(6)
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @updatedAt @db.Timestamptz(6)
+
+  @@index([otp_expires_at])
+  @@index([consumed_at])
 }
 
 // Access Controll
@@ -657,6 +678,7 @@ model SupplierQuotation {
   tenant          Tenant                  @relation(fields: [tenant_id], references: [id])
   company         Company                 @relation(fields: [company_id], references: [id])
   items           SupplierQuotationItem[]
+  quotation_reads SupplierQuotationRead[]
 
   @@unique([tenant_id, quotation_number])
   @@index([tenant_id])
@@ -664,6 +686,18 @@ model SupplierQuotation {
   @@index([rfq_id])
   @@index([supplier_id])
   @@index([status])
+}
+
+model SupplierQuotationRead {
+  id                    String            @id @default(uuid()) @db.Uuid
+  supplier_quotation_id String            @db.Uuid
+  user_id               String            @db.Uuid
+  read_at               DateTime          @default(now()) @db.Timestamptz(6)
+  supplier_quotation    SupplierQuotation @relation(fields: [supplier_quotation_id], references: [id])
+  user                  User              @relation(fields: [user_id], references: [id])
+
+  @@unique([supplier_quotation_id, user_id])
+  @@index([user_id])
 }
 
 model SupplierQuotationItem {

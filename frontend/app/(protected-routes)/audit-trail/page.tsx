@@ -5,6 +5,7 @@ import {
   AlertCircleIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  DownloadIcon,
   EyeIcon,
   Loader2Icon,
   RefreshCwIcon,
@@ -12,6 +13,7 @@ import {
   ShieldCheckIcon,
   XIcon,
 } from "lucide-react";
+import jsPDF from "jspdf";
 import {
   AuditTrailApiError,
   getAuditTrail,
@@ -92,19 +94,102 @@ function errorMessage(error: unknown) {
   return "Unable to load the audit trail. Please try again.";
 }
 
+function downloadAuditReport(detail: AuditTrailDetail) {
+  const { audit, blockchain } = detail;
+  const pdf = new jsPDF({ unit: "pt", format: "a4" });
+  const left = 40;
+  const width = pdf.internal.pageSize.getWidth() - left * 2;
+  const bottom = pdf.internal.pageSize.getHeight() - 40;
+  let y = 44;
+
+  const write = (value: string, fontSize = 9, bold = false) => {
+    pdf.setFont("helvetica", bold ? "bold" : "normal");
+    pdf.setFontSize(fontSize);
+    const lines = pdf.splitTextToSize(value, width);
+    for (const line of lines) {
+      if (y + fontSize + 4 > bottom) {
+        pdf.addPage();
+        y = 44;
+      }
+      pdf.text(line, left, y);
+      y += fontSize + 5;
+    }
+  };
+
+  write("Audit Event Report", 18, true);
+  write(`Generated: ${new Date().toLocaleString()}`, 9);
+  y += 8;
+  write(`Event ID (technical reference): ${audit.id}`);
+  write(`Recorded: ${formatDate(audit.created_at)}`);
+  write(`Actor: ${audit.actor_name || "User unavailable"}`);
+  write(`Action: ${audit.action}`);
+  write(`Entity type: ${audit.entity_type}`);
+  write(`Entity reference: ${audit.entity_reference || "Reference unavailable"}`);
+  write(`Result: ${audit.result || "Not recorded"}`);
+
+  if (audit.hash) {
+    y += 8;
+    write("Stored integrity hash", 12, true);
+    write(`Algorithm: ${audit.hash.hash_algorithm}`);
+    write(`Hash: ${audit.hash.hash_value}`);
+  }
+
+  if (audit.blockchain_ref || blockchain) {
+    y += 8;
+    write("Blockchain verification reference", 12, true);
+    if (blockchain) {
+      write(`Blockchain audit ID: ${blockchain.auditId}`);
+      write(`Blockchain hash: ${blockchain.hashValue}`);
+      write(`Event type: ${blockchain.eventType}`);
+      write(
+        `Anchored at: ${blockchain.anchoredAt ? new Date(blockchain.anchoredAt * 1000).toLocaleString() : "Unavailable"}`,
+      );
+    }
+    if (audit.blockchain_ref) {
+      write(`Network reference: ${audit.blockchain_ref.network_ref || "Unavailable"}`);
+      write(`Transaction hash: ${audit.blockchain_ref.blockchain_transaction_hash}`);
+      write(`Block number: ${audit.blockchain_ref.block_number || "Unavailable"}`);
+      write(
+        `Recorded anchor time: ${audit.blockchain_ref.anchored_at ? formatDate(audit.blockchain_ref.anchored_at) : "Unavailable"}`,
+      );
+    }
+  }
+
+  y += 8;
+  write("Transaction details (readable snapshot)", 12, true);
+  const snapshot = JSON.stringify(audit.snapshot_presentation ?? null, null, 2);
+  for (const line of snapshot.split("\n")) write(line, 8);
+
+  const filenameReference = (audit.entity_reference || audit.id).replace(
+    /[^a-zA-Z0-9_-]+/g,
+    "-",
+  );
+  pdf.save(`audit-report-${filenameReference}.pdf`);
+}
+
 function DetailValue({
   label,
   value,
+  secondary = false,
 }: {
   label: string;
   value: string | null | undefined;
+  secondary?: boolean;
 }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </dt>
-      <dd className="mt-1 break-words text-sm">{value || "Not available"}</dd>
+      <dd
+        className={
+          secondary
+            ? "mt-1 break-all font-mono text-xs text-muted-foreground"
+            : "mt-1 break-words text-sm"
+        }
+      >
+        {value || "Not available"}
+      </dd>
     </div>
   );
 }
@@ -114,15 +199,15 @@ function AuditDetail({ detail }: { detail: AuditTrailDetail }) {
   return (
     <div className="space-y-6">
       <dl className="grid gap-5 sm:grid-cols-2">
-        <DetailValue label="Event ID" value={audit.id} />
-        <DetailValue label="Actor user ID" value={audit.actor_user_id} />
+        <DetailValue label="Actor" value={audit.actor_name} />
         <DetailValue
           label="Entity"
-          value={`${audit.entity_type} / ${audit.entity_id}`}
+          value={`${audit.entity_type} / ${audit.entity_reference || "Reference unavailable"}`}
         />
         <DetailValue label="Action" value={audit.action} />
         <DetailValue label="Result" value={audit.result} />
         <DetailValue label="Recorded" value={formatDate(audit.created_at)} />
+        <DetailValue label="Event ID (technical reference)" value={audit.id} secondary />
       </dl>
       <div className="border-t pt-5">
         <h3 className="text-sm font-semibold">Blockchain record</h3>
@@ -136,7 +221,7 @@ function AuditDetail({ detail }: { detail: AuditTrailDetail }) {
           <DetailValue
             label="Anchored at"
             value={
-              blockchain
+              blockchain?.anchoredAt
                 ? new Date(blockchain.anchoredAt * 1000).toLocaleString()
                 : null
             }
@@ -144,9 +229,9 @@ function AuditDetail({ detail }: { detail: AuditTrailDetail }) {
         </dl>
       </div>
       <div className="border-t pt-5">
-        <h3 className="text-sm font-semibold">Stored snapshot</h3>
+        <h3 className="text-sm font-semibold">Stored snapshot · readable presentation</h3>
         <pre className="mt-3 max-h-72 overflow-auto rounded-lg bg-muted p-4 text-xs leading-5">
-          {JSON.stringify(audit.snapshot_json, null, 2)}
+          {JSON.stringify(audit.snapshot_presentation ?? null, null, 2)}
         </pre>
       </div>
     </div>
@@ -202,10 +287,10 @@ function AuditTable({
               <TableCell>
                 <div className="font-medium">{record.entityType}</div>
                 <div
-                  className="max-w-[260px] truncate font-mono text-xs text-muted-foreground"
-                  title={record.entityId}
+                  className="max-w-[260px] truncate text-xs text-muted-foreground"
+                  title={record.entityReference || undefined}
                 >
-                  {shortId(record.entityId)}
+                  {record.entityReference || "Reference unavailable"}
                 </div>
               </TableCell>
               <TableCell className="text-sm text-muted-foreground">
@@ -491,6 +576,15 @@ export default function AuditTrailPage() {
             <AuditDetail detail={detail} />
           ) : null}
           <DialogFooter>
+            {detail && (
+              <Button
+                variant="outline"
+                onClick={() => downloadAuditReport(detail)}
+              >
+                <DownloadIcon className="size-4" />
+                Download Report
+              </Button>
+            )}
             <DialogClose render={<Button variant="outline" />}>
               Close
             </DialogClose>

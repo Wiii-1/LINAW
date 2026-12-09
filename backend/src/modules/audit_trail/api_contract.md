@@ -80,8 +80,8 @@ This differs from authentication and service errors, which use the shared `{ suc
 
 | Method | Effective Path                    | Purpose                                                       | Authentication                   | Authorization        |
 | ------ | --------------------------------- | ------------------------------------------------------------- | -------------------------------- | -------------------- |
-| GET    | `/api/auditTrail/`                | List purchase-order audit records with filters and pagination | Bearer token and company context | `audit_trail:search` |
-| GET    | `/api/auditTrail/search`          | Retrieve one purchase-order audit and its blockchain record   | Bearer token and company context | `audit_trail:search` |
+| GET    | `/api/auditTrail/`                | List scoped procurement audit records with filters and pagination | Bearer token and company context | `audit_trail:search` |
+| GET    | `/api/auditTrail/search`          | Retrieve one scoped audit and its blockchain record           | Bearer token and company context | `audit_trail:search` |
 | GET    | `/api/auditTrail/:auditId/verify` | Recompute and compare database and blockchain hashes          | Bearer token and company context | `audit_trail:verify` |
 
 The router-local list path is `/`; the effective registered path is `/api/auditTrail/`. Hono behavior for omitting the trailing slash should be confirmed against the deployed runtime.
@@ -129,10 +129,12 @@ Authorization: Bearer <access-token>
         "id": "audit-uuid",
         "entity_type": "PURCHASE_ORDER",
         "entity_id": "purchase-order-uuid",
+        "entity_reference": "PO-20261021-001",
         "action": "COMPLETED",
         "result": "SUCCESS",
         "created_at": "2026-10-21T12:00:00.000Z",
         "actor_user_id": "user-uuid",
+        "actor_name": "Ada Lovelace",
         "hash": {
           "hash_algorithm": "SHA-256",
           "hash_value": "abc123..."
@@ -154,7 +156,7 @@ Authorization: Bearer <access-token>
 }
 ```
 
-The repository selects only the fields shown. `blockchain_ref.block_number` is explicitly converted from Prisma `BigInt` to a string, or `null` when the selected value is null. `hash` and `blockchain_ref` are nullable relationships and are returned as `null` when absent. The exact JSON serialization of other date values follows the runtime serializer.
+The repository selects only the fields shown. `actor_name` is resolved through the existing actor relation, only when that user belongs to the authenticated tenant; otherwise it is `null`. `entity_reference` is resolved from the scoped PO number, RFQ number, or quotation number; it is `null` when unavailable. The internal `entity_id` and `actor_user_id` remain in the API record for backend operations but should not be displayed as business labels. `blockchain_ref.block_number` is converted from Prisma `BigInt` to a string, or `null` when absent. `hash` and `blockchain_ref` are nullable relationships. Date serialization follows the runtime serializer.
 
 **Error Responses:**
 
@@ -164,13 +166,13 @@ The repository selects only the fields shown. `blockchain_ref.block_number` is e
 - `401` with the shared error wrapper for missing, malformed, invalid, expired, revoked, or mismatched authentication tokens.
 - `500` with `{ "success": false, "error": { "code": "INTERNAL_SERVER_ERROR", "message": "something went wrong" } }` for unhandled repository/database errors.
 
-**Business Rules:** The repository first finds purchase orders by both `tenant_id` and `company_id`, then restricts audit records by tenant and those purchase-order IDs. The endpoint is therefore purchase-order-specific even though filters accept arbitrary strings.
+**Business Rules:** The repository first finds purchase orders, RFQs, and supplier quotations by both `tenant_id` and `company_id`, then restricts audit records by tenant and those scoped entity IDs. Unsupported entity types do not appear in results.
 
 **Side Effects:** None; this endpoint only reads records.
 
 ### GET `/api/auditTrail/search`
 
-**Purpose:** Retrieves one purchase-order audit record and the corresponding blockchain record.
+**Purpose:** Retrieves one in-scope audit record, readable presentation fields, and the corresponding blockchain record.
 
 **Implementation:** `auditTrailRouter.ts` -> `auditTrailController.searchAuditRecord` -> `AuditTrailService.searchAudit` -> `AuditTrailRepository.findAuditByid` and `BlockchainAdapter.getAudit`.
 
@@ -204,13 +206,23 @@ Authorization: Bearer <access-token>
       "id": "audit-uuid",
       "tenant_id": "tenant-uuid",
       "actor_user_id": "user-uuid",
+      "actor_name": "Ada Lovelace",
       "entity_type": "PURCHASE_ORDER",
       "entity_id": "purchase-order-uuid",
+      "entity_reference": "PO-20261021-001",
       "action": "COMPLETED",
       "result": "SUCCESS",
       "request_id": null,
       "snapshot_json": {},
-      "created_at": "2026-10-21T12:00:00.000Z"
+      "snapshot_presentation": {},
+      "created_at": "2026-10-21T12:00:00.000Z",
+      "hash": { "hash_algorithm": "SHA-256", "hash_value": "abc123..." },
+      "blockchain_ref": {
+        "network_ref": null,
+        "blockchain_transaction_hash": "0x...",
+        "block_number": "12345",
+        "anchored_at": "2026-10-21T12:00:00.000Z"
+      }
     },
     "blockchain": {
       "auditId": "0x...",
@@ -222,17 +234,17 @@ Authorization: Bearer <access-token>
 }
 ```
 
-The audit query returns the full `AuditTrail` row without explicitly loading hash or blockchain relations. The blockchain object is fetched from the adapter and has the fields shown. `hashValue` is normalized by removing a leading `0x` and lowercasing.
+The original `snapshot_json` is returned unchanged for verification compatibility. `snapshot_presentation` is a separate sanitized, human-readable view and must not be used to recompute or replace the stored hash. Actor names are resolved through the existing relation with a tenant check; entity references come from the scoped PO, RFQ, or quotation. The hash and blockchain reference include only report-relevant values. The blockchain object is fetched from the adapter and `hashValue` is normalized by removing a leading `0x` and lowercasing.
 
 **Error Responses:**
 
 - `400` or `422` depending on the shared error mapping/version when `audit_id` is absent or not a UUID; the intended Zod conversion is `422 INVALID DATA` with `Validation failed`.
 - `401` with `You do not belong to this organization` when the loaded user does not exist or has a different tenant than the authenticated tenant.
 - `403` with `{ "message": "Forbidden" }` for missing search permission.
-- `404` with `Audit trail not found` when the audit is absent, not a purchase-order audit, or its purchase order is outside the authenticated company; `User does not belong to a company` applies before service execution when context is absent.
+- `404` with `Audit trail not found` when the audit is absent, uses an unsupported entity type, or its referenced PO, RFQ, or quotation is outside the authenticated company; `User does not belong to a company` applies before service execution when context is absent.
 - `500` for unhandled database or blockchain adapter errors. The module does not convert blockchain unavailability to `503`.
 
-**Business Rules:** The audit must have `entity_type: "PURCHASE_ORDER"`, match the authenticated tenant, and reference a purchase order in the authenticated company. The user check only compares tenant membership; company authorization is enforced through the referenced purchase order lookup.
+**Business Rules:** The audit must match the authenticated tenant and reference a purchase order, RFQ, or supplier quotation in the authenticated company. The user check only compares tenant membership; company authorization is enforced through the referenced entity lookup.
 
 **Side Effects:** None; blockchain retrieval is read-only from the module perspective.
 
@@ -306,7 +318,7 @@ If the stored hash differs from the blockchain hash, the same shape is returned 
 - `422 INVALID DATA` for a non-UUID `auditId`.
 - `500` for unhandled database or blockchain adapter errors; no explicit `503` mapping is implemented.
 
-**Business Rules:** The audit must be a purchase-order audit in the authenticated tenant and reference a purchase order in the authenticated company. The record must have a stored hash. Intermediate lifecycle records may legitimately have no blockchain reference and return `UNANCHORED`; completed records return `VALID` or `INVALID` after blockchain comparison. The current snapshot includes purchase order, company, supplier, items, approval actions, and the first goods receipt, and is hashed by JSON serialization followed by SHA-256.
+**Business Rules:** Verification remains limited to `PURCHASE_ORDER` audit records in the authenticated tenant/company. Intermediate lifecycle records may legitimately have no blockchain reference and return `UNANCHORED`; completed records return `VALID` or `INVALID` after blockchain comparison. The stored snapshot includes purchase order, company, supplier, items, approval actions, and the first goods receipt, and is hashed by JSON serialization followed by SHA-256. Presentation transformation does not change this data or hashing process.
 
 **Side Effects:** None; verification only reads the database and blockchain adapter.
 
@@ -314,7 +326,7 @@ If the stored hash differs from the blockchain hash, the same shape is returned 
 
 ### List audit record
 
-The list projection contains `id`, `entity_type`, `entity_id`, `action`, nullable `result`, `created_at`, nullable `actor_user_id`, nullable `hash`, and nullable `blockchain_ref`. The hash projection contains `hash_algorithm` and `hash_value`. The blockchain projection contains `blockchain_transaction_hash`, `block_number`, and `anchored_at`.
+The list projection contains `id`, `entity_type`, `entity_id`, nullable `entity_reference`, `action`, nullable `result`, `created_at`, nullable `actor_user_id`, nullable `actor_name`, nullable `hash`, and nullable `blockchain_ref`. The hash projection contains `hash_algorithm` and `hash_value`. The blockchain projection contains `blockchain_transaction_hash`, `block_number`, and `anchored_at`.
 
 ### Integrity result
 
@@ -327,8 +339,8 @@ The implemented event handler creates records with `entity_type: "PURCHASE_ORDER
 ## 7. Cross-Endpoint Business Rules
 
 - All public reads require authentication, route permission, tenant context, and company context.
-- Audit listing is restricted to purchase orders in the authenticated tenant/company before audit filters are applied.
-- Single-record search and verification require the audit to be a `PURCHASE_ORDER` audit and its referenced purchase order to belong to the authenticated company.
+- Audit listing is restricted to purchase orders, RFQs, and supplier quotations in the authenticated tenant/company before audit filters are applied.
+- Single-record search accepts these same scoped entity types; blockchain integrity verification remains restricted to `PURCHASE_ORDER` audit records.
 - Audit records are created internally after `purchase-order.completed`; clients cannot create or mutate audit records through this module.
 - A snapshot is generated from the purchase order and related company, supplier, items, goods receipts, and approval actions. Decimal quantities/prices are converted to numbers in the snapshot.
 - The audit hash and blockchain reference are one-to-one with the audit record in Prisma. Hash values are unique, and blockchain transaction hashes are indexed but not declared unique.

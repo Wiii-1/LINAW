@@ -26,6 +26,7 @@ export type Rfq = {
   id: string;
   rfq_number: string;
   purchase_requisition_id?: string | null;
+  purchase_requisition?: { pr_number?: string | null } | null;
   title: string;
   description?: string | null;
   status: RfqStatus;
@@ -48,13 +49,30 @@ export type Quotation = {
   currency_code: string;
   total_amount: number | string;
   status: string;
+  created_at?: string;
   submitted_at?: string | null;
   valid_until?: string | null;
+  is_read: boolean;
+  read_at: string | null;
+  items?: Array<{
+    id?: string;
+    line_no: number;
+    quoted_quantity: number | string;
+    unit_price: number | string;
+    total_price: number | string;
+    remarks?: string | null;
+  }>;
   supplier?: {
     id?: string;
     supplier_code?: string;
     name?: string;
     legal_name?: string;
+  } | null;
+  rfq?: {
+    id?: string;
+    rfq_number?: string | null;
+    title?: string | null;
+    purchase_requisition?: { pr_number?: string | null } | null;
   } | null;
 };
 
@@ -191,6 +209,21 @@ export async function listRfqQuotations(id: string) {
         `/rfqs/${encodeURIComponent(id)}/quotations`,
       )
     ).QuotationList ?? []
+  );
+}
+
+export async function getRfqQuotation(rfqId: string, quotationId: string) {
+  return (
+    await request<{ Quotation: Quotation }>(
+      `/rfqs/${encodeURIComponent(rfqId)}/quotations/${encodeURIComponent(quotationId)}`,
+    )
+  ).Quotation;
+}
+
+export async function markRfqQuotationRead(rfqId: string, quotationId: string) {
+  return request<{ success: true; is_read: true; read_at: string }>(
+    `/rfqs/${encodeURIComponent(rfqId)}/quotations/${encodeURIComponent(quotationId)}/read`,
+    { method: "POST" },
   );
 }
 

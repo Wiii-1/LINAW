@@ -6,6 +6,7 @@ import {
   ArchiveIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
+  DownloadIcon,
   Loader2Icon,
   RefreshCwIcon,
   SearchIcon,
@@ -37,6 +38,8 @@ import {
 } from "@/app/api/purchase-orders/client";
 import { RfqWorkspace } from "./rfq-workspace";
 import { type DataTableFeatures } from "@/types/data-table-features";
+import { useToast } from "@/components/toast-provider";
+import { downloadPurchaseOrderReceipt } from "@/lib/purchase-order-receipt";
 
 const statuses: Array<PurchaseOrderStatus | "ALL"> = [
   "ALL",
@@ -69,6 +72,17 @@ const errorMessage = (error: unknown) =>
   error instanceof PurchaseOrderApiError
     ? error.message
     : "Purchase orders could not be loaded. Please try again.";
+
+function poReference(value: unknown): string {
+  if (typeof value === "string" && value.trim()) return value;
+  if (value && typeof value === "object" && "po_number" in value) {
+    const nestedReference = (value as { po_number?: unknown }).po_number;
+    if (typeof nestedReference === "string" && nestedReference.trim()) {
+      return nestedReference;
+    }
+  }
+  return "PO reference unavailable";
+}
 
 function StatusBadge({ status }: { status: PurchaseOrderStatus }) {
   return (
@@ -105,6 +119,7 @@ function Notice({
 }
 
 export default function PurchaseOrdersPage() {
+  const { success, error: toastError } = useToast();
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
@@ -114,9 +129,7 @@ export default function PurchaseOrdersPage() {
   const [selected, setSelected] = useState<PurchaseOrder | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [mutation, setMutation] = useState<
-    "cancel" | "order" | "complete" | null
-  >(null);
+  const [mutation, setMutation] = useState<"cancel" | "order" | "complete" | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
 
   const columns = useMemo(() => {
@@ -126,7 +139,7 @@ export default function PurchaseOrdersPage() {
       columnHelper.accessor("po_number", {
         header: "PO number",
         cell: ({ row }) => (
-          <span className="font-medium">{row.original.po_number}</span>
+          <span className="font-medium">{poReference(row.original.po_number)}</span>
         ),
       }),
       columnHelper.accessor("supplier", {
@@ -167,7 +180,7 @@ export default function PurchaseOrdersPage() {
         cell: ({ row }) => (
           <ChevronRightIcon
             className="size-4 text-muted-foreground"
-            aria-label={`View ${row.original.po_number}`}
+            aria-label={`View ${poReference(row.original.po_number)}`}
           />
         ),
       }),
@@ -212,11 +225,13 @@ export default function PurchaseOrdersPage() {
     try {
       await cancelPurchaseOrder(selected.id);
       setCancelOpen(false);
-      setNotice(`${selected.po_number} was cancelled.`);
+      setNotice(`${poReference(selected.po_number)} was cancelled.`);
+      success("Purchase Order cancelled successfully.");
       setSelected(null);
       await loadOrders();
     } catch (requestError) {
       setError(errorMessage(requestError));
+      toastError("Unable to cancel Purchase Order.");
     } finally {
       setMutation(null);
     }
@@ -229,10 +244,12 @@ export default function PurchaseOrdersPage() {
     try {
       const updated = await orderPurchaseOrder(selected.id);
       setSelected(updated);
-      setNotice(`${updated.po_number} is now ${updated.status}.`);
+      setNotice(`${poReference(updated.po_number)} is now ${updated.status}.`);
+      success(`Purchase Order is now ${updated.status.toLowerCase()}.`);
       await loadOrders();
     } catch (requestError) {
       setError(errorMessage(requestError));
+      toastError("Unable to update Purchase Order.");
     } finally {
       setMutation(null);
     }
@@ -243,12 +260,20 @@ export default function PurchaseOrdersPage() {
     setMutation("complete");
     setError(null);
     try {
-      const updated = await completePurchaseOrder(selected.id);
+      const completed = await completePurchaseOrder(selected.id);
+      let updated = completed;
+      try {
+        updated = await getPurchaseOrder(completed.id);
+      } catch {
+        // The completion succeeded; keep its response if the detail refresh fails.
+      }
       setSelected(updated);
-      setNotice(`${updated.po_number} was completed.`);
+      setNotice(`${poReference(updated.po_number)} was completed.`);
+      success("Purchase Order completed successfully.");
       await loadOrders();
     } catch (requestError) {
       setError(errorMessage(requestError));
+      toastError("Unable to complete Purchase Order.");
     } finally {
       setMutation(null);
     }
@@ -271,32 +296,38 @@ export default function PurchaseOrdersPage() {
       className="min-h-[calc(100svh-var(--header-height))] bg-background"
     >
       <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-6 px-4 py-7 sm:px-6 lg:px-10 lg:py-9">
-        <header className="flex flex-col gap-5 border-b border-border/70 pb-7 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-4xl">
-              Purchase Orders
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Issue, track, and manage legally binding orders with your
-              suppliers
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void loadOrders()}
-            >
-              <RefreshCwIcon />
-              Refresh
-            </Button>
-          </div>
-        </header>
-        <TabsList className="grid h-auto w-full grid-cols-1 gap-1 border bg-muted/40 p-1 sm:grid-cols-2">
+        <TabsList
+          variant="line"
+          className="w-full justify-start border-b border-border/70"
+        >
           <TabsTrigger value="purchase-orders">Purchase orders</TabsTrigger>
           <TabsTrigger value="rfqs">RFQs &amp; quotations</TabsTrigger>
         </TabsList>
         <TabsContent value="purchase-orders">
+          <header className="flex flex-col gap-5 border-b border-border/70 pb-7 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary/70">
+                Procurement / Operations
+              </p>
+              <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-4xl">
+                Purchase orders
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                Issue, track, and manage legally binding orders with your
+                suppliers.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loadOrders()}
+              >
+                <RefreshCwIcon />
+                Refresh
+              </Button>
+            </div>
+          </header>
           {notice && (
             <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
               <span className="flex items-center gap-2">
@@ -406,7 +437,7 @@ export default function PurchaseOrdersPage() {
                 <DialogTitle>
                   {detailLoading
                     ? "Loading purchase order"
-                    : selected?.po_number}
+                    : poReference(selected?.po_number)}
                 </DialogTitle>
                 <DialogDescription>
                   Purchase order details and lifecycle actions.
@@ -430,24 +461,20 @@ export default function PurchaseOrdersPage() {
                         label="Source PR"
                         value={
                           selected.purchase_requisition?.pr_number ??
-                          selected.purchase_requisition_id ??
-                          "Not provided"
+                          "PR reference unavailable"
                         }
                       />
                       <Info
                         label="RFQ"
                         value={
-                          selected.rfq?.rfq_number ??
-                          selected.rfq_id ??
-                          "Not provided"
+                          selected.rfq?.rfq_number ?? "RFQ reference unavailable"
                         }
                       />
                       <Info
                         label="Quotation"
                         value={
                           selected.supplier_quotation?.quotation_number ??
-                          selected.supplier_quotation_id ??
-                          "Not provided"
+                          "Quotation reference unavailable"
                         }
                       />
                       <Info
@@ -495,15 +522,12 @@ export default function PurchaseOrdersPage() {
                                 className="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3 text-sm"
                               >
                                 <div>
-                                  <p className="font-medium">
-                                    {item.description}
-                                  </p>
+                                  <p className="font-medium">{item.description}</p>
                                   <p className="text-xs text-muted-foreground">
-                                    {item.quantity} {item.unit_of_measure} at{" "}
+                                    {item.quantity} {item.unit_of_measure} at {" "}
                                     {formatMoney(
                                       item.estimated_unit_cost,
-                                      selected.purchase_requisition
-                                        ?.currency_code ??
+                                      selected.purchase_requisition?.currency_code ??
                                         selected.currency_code,
                                     )}
                                   </p>
@@ -516,8 +540,8 @@ export default function PurchaseOrdersPage() {
                                 <p className="font-medium tabular-nums">
                                   {formatMoney(
                                     item.estimated_total_cost,
-                                    selected.purchase_requisition
-                                      ?.currency_code ?? selected.currency_code,
+                                    selected.purchase_requisition?.currency_code ??
+                                      selected.currency_code,
                                   )}
                                 </p>
                               </div>
@@ -544,12 +568,10 @@ export default function PurchaseOrdersPage() {
                                       `Line ${item.line_no}`}
                                   </p>
                                   <p className="text-xs text-muted-foreground">
-                                    {item.quoted_quantity}{" "}
-                                    {item.rfq_item?.unit_of_measure ?? ""} at{" "}
+                                    {item.quoted_quantity} {item.rfq_item?.unit_of_measure ?? ""} at {" "}
                                     {formatMoney(
                                       item.unit_price,
-                                      selected.supplier_quotation
-                                        ?.currency_code ??
+                                      selected.supplier_quotation?.currency_code ??
                                         selected.currency_code,
                                     )}
                                   </p>
@@ -562,8 +584,8 @@ export default function PurchaseOrdersPage() {
                                 <p className="font-medium tabular-nums">
                                   {formatMoney(
                                     item.total_price,
-                                    selected.supplier_quotation
-                                      ?.currency_code ?? selected.currency_code,
+                                    selected.supplier_quotation?.currency_code ??
+                                      selected.currency_code,
                                   )}
                                 </p>
                               </div>
@@ -606,6 +628,15 @@ export default function PurchaseOrdersPage() {
               <DialogFooter>
                 {selected && (
                   <>
+                    {selected.status === "COMPLETED" && (
+                      <Button
+                        variant="outline"
+                        onClick={() => downloadPurchaseOrderReceipt(selected)}
+                      >
+                        <DownloadIcon className="size-4" />
+                        Download Receipt
+                      </Button>
+                    )}
                     {canCancel && (
                       <Button
                         variant="destructive"
@@ -615,18 +646,17 @@ export default function PurchaseOrdersPage() {
                         Cancel order
                       </Button>
                     )}
-                    {selected &&
-                      ["DRAFT", "ISSUED"].includes(selected.status) && (
-                        <Button
-                          onClick={() => void advanceOrder()}
-                          disabled={mutation !== null}
-                        >
-                          {mutation === "order" && (
-                            <Loader2Icon className="animate-spin" />
-                          )}
-                          Order
-                        </Button>
-                      )}
+                    {selected && ["DRAFT", "ISSUED"].includes(selected.status) && (
+                      <Button
+                        onClick={() => void advanceOrder()}
+                        disabled={mutation !== null}
+                      >
+                        {mutation === "order" && (
+                          <Loader2Icon className="animate-spin" />
+                        )}
+                        Order
+                      </Button>
+                    )}
                     {selected?.status === "ORDERED" && (
                       <Button
                         onClick={() => void complete()}
@@ -655,7 +685,7 @@ export default function PurchaseOrdersPage() {
               <DialogHeader>
                 <DialogTitle>Cancel purchase order?</DialogTitle>
                 <DialogDescription>
-                  This will mark {selected?.po_number} as CANCELLED. The record
+                  This will mark {poReference(selected?.po_number)} as CANCELLED. The record
                   will remain available for audit history.
                 </DialogDescription>
               </DialogHeader>
